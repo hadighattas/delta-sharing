@@ -20,7 +20,7 @@ from typing import Optional
 import requests
 import base64
 import json
-from jwcrypto import jwk, jwt
+import jwt
 import threading
 import requests.sessions
 import time
@@ -233,12 +233,13 @@ class PrivateKeyOAuthClient(OAuthClient):
 
     def _signed_jwt(self, jwt_header, jwt_claims):
         """Generate a signed JWT token using the private key"""
-        jwt_token = jwt.JWT(header=jwt_header, claims=jwt_claims)
         with open(self.private_key, "rb") as key_file:
             pem_data = key_file.read()
-            private_key = jwk.JWK.from_pem(pem_data)
-        jwt_token.make_signed_token(private_key)
-        return jwt_token.serialize()
+        # Pass through all headers except 'alg' which is handled separately by jwt.encode()
+        extra_headers = {k: v for k, v in jwt_header.items() if k != "alg"}
+        return jwt.encode(
+            jwt_claims, pem_data, algorithm=jwt_header["alg"], headers=extra_headers
+        )
 
 
 class OAuthClientCredentialsAuthProvider(AuthCredentialProvider):
