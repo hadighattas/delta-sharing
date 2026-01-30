@@ -13,11 +13,18 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 #
+import os
+import tempfile
+
+import jwt
 import pytest
 import requests
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import rsa
+from datetime import datetime
 from requests.models import Response
 from unittest.mock import patch
-from datetime import datetime
+
 from delta_sharing._internal_auth import ClientSecretOAuthClient, PrivateKeyOAuthClient
 
 
@@ -177,3 +184,48 @@ def test_private_key_oauth_client_should_handle_401_unauthorized_response(mock_s
             except requests.HTTPError as e:
                 assert e.response.status_code == 401
         _signed_jwt_mock.assert_called_once()
+
+
+def test_private_key_oauth_client_signed_jwt_produces_valid_token():
+    """Test that _signed_jwt produces a valid JWT that can be decoded and verified."""
+    # Generate a test RSA key pair
+    private_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    public_key = private_key.public_key()
+
+    private_key_pem = private_key.private_bytes(
+        encoding=serialization.Encoding.PEM,
+        format=serialization.PrivateFormat.PKCS8,
+        encryption_algorithm=serialization.NoEncryption(),
+    )
+
+    with tempfile.NamedTemporaryFile(mode="wb", suffix=".pem", delete=False) as f:
+        f.write(private_key_pem)
+        private_key_path = f.name
+
+    try:
+        oauth_client = PrivateKeyOAuthClient(
+            token_endpoint="http://localhost/token",
+            client_id="test-client-id",
+            key_id="test-key-id",
+            private_key=private_key_path,
+            issuer="test-issuer",
+            algorithm="RS256",
+        )
+
+        jwt_header = {"alg": "RS256", "kid": "test-key-id"}
+        jwt_claims = {"iss": "test-client-id", "aud": "test-issuer", "exp": 9999999999}
+
+        signed_token = oauth_client._signed_jwt(jwt_header, jwt_claims)
+
+        # Verify the token can be decoded with the public key
+        decoded = jwt.decode(signed_token, public_key, algorithms=["RS256"], audience="test-issuer")
+
+        assert decoded["iss"] == "test-client-id"
+        assert decoded["aud"] == "test-issuer"
+
+        # Verify the header contains the kid
+        header = jwt.get_unverified_header(signed_token)
+        assert header["kid"] == "test-key-id"
+        assert header["alg"] == "RS256"
+    finally:
+        os.unlink(private_key_path)

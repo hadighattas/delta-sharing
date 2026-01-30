@@ -50,7 +50,8 @@ setup(
         'aiohttp',
         'dataclasses;python_version<"3.8"',
         'yarl>=1.6.0',
-        'jwcrypto>=1.5.6',
+        'PyJWT>=2.10.1',
+        'cryptography>=46.0.4',
     ],
     extras_require={
         's3': ['s3fs'],
